@@ -3,10 +3,12 @@ import { checkLocalService, isLoopbackHost, isMixedContent } from "./localServic
 
 const HTTPS_PAGE = "https://start.example.com/#/bookmarks";
 const HTTP_PAGE = "http://localhost:5173/";
-const up = vi.fn(async (_url: string, _init?: RequestInit) => new Response(null));
-const down = vi.fn(async (_url: string, _init?: RequestInit): Promise<Response> => {
+// Plain functions: tests wrap them in vi.fn() to record calls (wrapping a mock
+// would share its call history across tests).
+const up = async (_url: string, _init?: RequestInit) => new Response(null);
+const down = async (_url: string, _init?: RequestInit): Promise<Response> => {
   throw new TypeError("Failed to fetch");
-});
+};
 
 describe("isLoopbackHost", () => {
   it("knows localhost, 127/8 and ::1", () => {

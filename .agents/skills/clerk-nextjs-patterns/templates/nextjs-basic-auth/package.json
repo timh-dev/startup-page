@@ -3,7 +3,7 @@
   "private": true,
   "scripts": { "dev": "next dev", "build": "next build" },
   "dependencies": {
-    "next": "latest",
+    "next": "^16.5.1",
     "react": "latest",
     "react-dom": "latest",
     "@clerk/nextjs": "latest"

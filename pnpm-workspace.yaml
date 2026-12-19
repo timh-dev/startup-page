@@ -3,6 +3,19 @@ packages:
 allowBuilds:
   '@clerk/shared': true
   esbuild: true
+minimumReleaseAgeExclude:
+  - glob@15.0.9
+  - minimatch@11.0.19
 onlyBuiltDependencies:
   - '@clerk/shared'
   - esbuild
+# Security fixes for build-time tools whose parents haven't caught up:
+# - workbox-build (via vite-plugin-pwa) uses glob 11, whose minimatch 10 has
+#   no patched release (GHSA-c859-jr93-m5j4; fixed in minimatch 11.0.8).
+#   glob 15 uses a fixed minimatch, and workbox-build only calls globSync.
+# - drizzle-kit's @esbuild-kit loader pins esbuild 0.18 (GHSA-67mh-4wv8-2f99;
+#   fixed in 0.25.0). drizzle-kit only uses esbuild's transform API.
+# Remove each once the parent package depends on a fixed version.
+overrides:
+  'workbox-build>glob': ^15.0.9
+  '@esbuild-kit/core-utils>esbuild': ^0.25.0
