@@ -40,6 +40,13 @@
             var p = JSON.parse(raw);
             mode = (p && p.ui && p.ui.themeMode) || null;
             palette = (p && p.ui && p.ui.themePalette) || null;
+            // The Glass theme (features/scenes/glass.ts), set now so the page never flashes its solid colour.
+            if (p && p.ui && p.ui.scene === 'glass') {
+              var backdrop = p.ui.glassBackdrop === 'clear' || p.ui.glassBackdrop === 'soft' ? p.ui.glassBackdrop
+                : (/\bFirefox\//.test(navigator.userAgent) ? 'clear' : 'soft');
+              document.documentElement.dataset.backdrop = backdrop;
+              document.documentElement.dataset.cards = 'frosted';
+            }
           }
           if (!mode) mode = localStorage.getItem('color-theme-mode');
           if (!palette) palette = localStorage.getItem('color-theme-palette');

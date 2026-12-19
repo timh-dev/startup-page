@@ -29,6 +29,23 @@ export default function SearchBox({ engines: configEngines }: SearchBoxProps = {
     }
   }, [engines, activeEngineId]);
 
+  // A start page: the search box takes the keyboard when it appears, but not
+  // from another field, and not while it's off screen (on another page, or
+  // remounted when the window resizes), or keys meant for that page, like
+  // the page shortcuts, would type into it unseen. Checked a frame later,
+  // once the pager has scrolled to the page the address names.
+  React.useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      const input = inputRef.current;
+      const active = document.activeElement;
+      if (!input || (active && active !== document.body)) return;
+      const box = input.getBoundingClientRect();
+      if (box.bottom <= 0 || box.top >= window.innerHeight || box.right <= 0 || box.left >= window.innerWidth) return;
+      input.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, []);
+
   const [query, setQuery] = React.useState("");
   const activeEngine = engines.find((item) => item.id === activeEngineId) || engines[0];
   // Same rules as the command palette: bangs, "= sums", sites, then a search.
@@ -82,7 +99,6 @@ export default function SearchBox({ engines: configEngines }: SearchBoxProps = {
           <HiMagnifyingGlass className="search-field-icon" aria-hidden="true" />
           <input
             className="search-input"
-            autoFocus
             id="search-input"
             type="text"
             placeholder={`Search ${activeEngine?.name ?? "the web"}`}

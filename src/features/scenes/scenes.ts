@@ -6,6 +6,9 @@
 // theme's cards and arrangement ("layout"). Bookmarks, links and the vault
 // are never touched.
 //
+// Glass is the odd one out: no painting, palette or media of its own, just
+// frosted cards over whatever is behind the browser window (see glass.ts).
+//
 // Videos are Mixkit stock clips (free licence, no attribution; served with
 // CORS so joined cards can read their colours). Paintings are public domain,
 // bundled under src/assets/media/themes.
@@ -17,7 +20,7 @@ import oceanWallpaper from "@/assets/media/themes/ocean.jpg";
 import spaceWallpaper from "@/assets/media/themes/space.jpg";
 import desertWallpaper from "@/assets/media/vault-preview-bg.jpg";
 
-export type SceneId = "desert" | "space" | "ocean" | "arctic";
+export type SceneId = "desert" | "space" | "ocean" | "arctic" | "glass";
 
 /** One card in a theme's layout. Media cards take the theme's next video or photo topics. */
 interface SceneCard {
@@ -35,11 +38,15 @@ export interface Scene {
   id: SceneId;
   name: string;
   tagline: string;
-  palette: string;
-  mode: "light" | "dark" | "system";
-  wallpaper: string;
+  /** Colours and mode; a theme without them (Glass) keeps the person's own. */
+  palette?: string;
+  mode?: "light" | "dark" | "system";
+  /** The painting behind the Vault and Bookmarks; none for Glass, where the window shows through. */
+  wallpaper?: string;
   /** Who made the painting, for the theme picker. */
-  wallpaperCredit: string;
+  wallpaperCredit?: string;
+  /** Frosted cards over a see-through page (or a soft backdrop where the browser can't). */
+  glass?: true;
   /** Used in order by the layout's video cards, and by existing ones when restyling. */
   videos: string[];
   /** Search topics, used in order by photo cards (each card rotates through its list). */
@@ -205,6 +212,29 @@ export const SCENES: Scene[] = [
       card("photo", "small", 6, 3),
     ],
   },
+  {
+    id: "glass",
+    name: "Glass",
+    tagline: "Frosted cards over your own desktop.",
+    glass: true,
+    // Restyling keeps the cards' own videos and photos.
+    videos: [],
+    photos: [],
+    // Room around the cards, so the desktop shows between them.
+    cards: [
+      card("clock", "wide", 0, 0),
+      card("search", "wide", 2, 0),
+      card("weather", "wide", 4, 0),
+      card("vault", "small", 6, 0),
+      card("bookmark", "tall", 0, 1, { folder: 0 }),
+      card("bookmark", "tall", 1, 1, { folder: 1 }),
+      card("solarGraph", "large", 2, 1),
+      card("photo", "large", 4, 1, { config: { searchTerms: ["aurora", "mountain lake", "night sky"] } }),
+      card("bookmark", "tall", 6, 1, { folder: 2 }),
+      card("airQuality", "small", 0, 3),
+      card("bookmark", "small", 6, 3, { folder: 3 }),
+    ],
+  },
 ];
 
 export const DEFAULT_SCENE: SceneId = "desert";
@@ -213,9 +243,10 @@ export function getScene(id: unknown): Scene | undefined {
   return SCENES.find((scene) => scene.id === id);
 }
 
-/** The painting for the Vault and Bookmarks; settings without a theme keep the original one. */
-export function sceneWallpaper(id: unknown): string {
-  return (getScene(id) ?? getScene(DEFAULT_SCENE)!).wallpaper;
+/** The painting for the Vault and Bookmarks (none for Glass); settings without a theme keep the original one. */
+export function sceneWallpaper(id: unknown): string | null {
+  const scene = getScene(id) ?? getScene(DEFAULT_SCENE)!;
+  return scene.wallpaper ?? null;
 }
 
 const videoConfig = (url: string) => ({ url, zoom: 1, offsetX: 0, offsetY: 0 });
@@ -251,8 +282,8 @@ function restyleMedia(widgets: WidgetInstance[], scene: Scene): WidgetInstance[]
   let photo = 0;
   const visit = (list: WidgetInstance[]): WidgetInstance[] =>
     list.map((widget) => {
-      if (widget.type === "video") return { ...widget, config: { ...widget.config, ...videoConfig(scene.videos[video++ % scene.videos.length]) } };
-      if (widget.type === "photo") return { ...widget, config: { ...widget.config, searchTerms: scene.photos[photo++ % scene.photos.length] } };
+      if (widget.type === "video" && scene.videos.length) return { ...widget, config: { ...widget.config, ...videoConfig(scene.videos[video++ % scene.videos.length]) } };
+      if (widget.type === "photo" && scene.photos.length) return { ...widget, config: { ...widget.config, searchTerms: scene.photos[photo++ % scene.photos.length] } };
       if (widget.type === "stack" && Array.isArray(widget.items)) return { ...widget, items: visit(widget.items) };
       return widget;
     });
@@ -281,7 +312,12 @@ export function sceneLayout(scene: Scene, widgets: WidgetInstance[]): { columns:
 export function applyScene<T extends SettingsLike>(settings: T, id: SceneId, mode: SceneApplyMode, dashboardId: string = MAIN_DASHBOARD): T {
   const scene = getScene(id);
   if (!scene) return settings;
-  const ui = { ...(settings.ui || {}), scene: scene.id, themePalette: scene.palette, themeMode: scene.mode };
+  const ui = {
+    ...(settings.ui || {}),
+    scene: scene.id,
+    ...(scene.palette ? { themePalette: scene.palette } : {}),
+    ...(scene.mode ? { themeMode: scene.mode } : {}),
+  };
   const themed = { ...settings, ui };
   if (mode === "look") {
     const current = readDashboard(settings, dashboardId).widgets;

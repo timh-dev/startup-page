@@ -55,6 +55,13 @@ describe("applyScene", () => {
     expect(next.readItems).toBe(settings.readItems);
   });
 
+  it("Glass keeps the colours and media, and only marks the theme (look)", () => {
+    const next = applyScene(settings, "glass", "look");
+    expect(next.ui).toEqual({ ...settings.ui, scene: "glass" });
+    expect(next.widgets).toEqual(settings.widgets);
+    expect(next.layout).toBe(settings.layout);
+  });
+
   it("starts new installs on the desert layout: 8 x 5, its own media, joined cards", () => {
     const next = applyScene(settings, "desert", "layout");
     expect(next.layout).toMatchObject({ columns: 8, rows: 5, joins: [["desert-1", "desert-2", "window"], ["desert-8", "desert-13"]] });

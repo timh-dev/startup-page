@@ -3,6 +3,8 @@ import { useNavigate, useLocation } from "react-router-dom";
 import { KBarProvider, useRegisterActions } from "kbar";
 
 import { isBuiltInPalette } from "@/lib/theme-palettes";
+import { applyGlassToDocument, glassBackdrop } from "@/features/scenes/glass";
+import GlassHint from "@/features/scenes/GlassHint";
 import { useSettingsStore } from "@/features/settings/stores";
 import { useLayoutEditStore } from "@/features/dashboard/stores/layoutEditStore";
 import ThemeProvider, { ThemeContext, type ThemeMode } from "@/components/layout/ThemeContext";
@@ -93,6 +95,14 @@ function ThemeSync() {
   return null;
 }
 
+// The Glass theme marks <html> (see features/scenes/glass.ts); index.html
+// does the same before first paint.
+function GlassSync() {
+  const backdrop = useSettingsStore((s) => glassBackdrop(s.settings.ui));
+  React.useEffect(() => applyGlassToDocument(backdrop), [backdrop]);
+  return null;
+}
+
 function AppLayoutInner() {
   const isClerkAvailable = useIsClerkAvailable();
   const navigate = useNavigate();
@@ -147,6 +157,8 @@ function AppLayoutInner() {
       className="relative min-h-screen overflow-x-hidden text-foreground"
     >
       <ThemeSync />
+      <GlassSync />
+      <GlassHint />
       {isClerkAvailable && <AuthBridge />}
       <VaultNavigationActions />
       <DashboardActions />

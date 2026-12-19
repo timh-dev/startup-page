@@ -1,6 +1,8 @@
 import React from "react";
 import { HiArrowUpRight, HiPlus } from "react-icons/hi2";
 
+import { checkLocalService, localNetworkPermission, type ServiceState } from "@/features/bookmarks/lib/localService";
+
 function getParsableUrl(url: string | null | undefined) {
   if (typeof url !== "string") {
     return "";
@@ -94,62 +96,71 @@ export function isSelfHostedUrl(url: string) {
 
 }
 
+const SERVICE_DOT: Record<ServiceState | "checking", { color: string; label: string }> = {
+  online: { color: "#22c55e", label: "Local service online" },
+  offline: { color: "#ef4444", label: "Local service offline" },
+  checking: { color: "color-mix(in oklab, var(--foreground) 22%, transparent)", label: "Checking local service…" },
+  unknown: {
+    color: "color-mix(in oklab, var(--foreground) 38%, transparent)",
+    label:
+      "Can't check from this page: browsers block http:// requests from an https page. Open the start page over http (say, run locally), or use Chrome and allow local network access.",
+  },
+};
+
+/** A dot for a self-hosted bookmark: green up, red down, grey while checking or when the browser won't let the page look. */
 export function LocalServiceStatus({ url, className = "size-3.5" }: { url: string; className?: string }) {
-  const [online, setOnline] = React.useState(false);
+  const [state, setState] = React.useState<ServiceState | "checking">("checking");
+  // Bumped to check again: back on the tab, or the local network permission answered.
+  const [attempt, setAttempt] = React.useState(0);
 
   React.useEffect(() => {
-    const requestUrl = getParsableUrl(url);
-
-    if (!requestUrl) {
-      setOnline(false);
-      return undefined;
-    }
-
     const controller = new AbortController();
-    const timeout = window.setTimeout(() => {
-      controller.abort();
-      setOnline(false);
-    }, 2500);
+    setState("checking");
+    void checkLocalService(getParsableUrl(url), { pageUrl: window.location.href, signal: controller.signal }).then((next) => {
+      if (!controller.signal.aborted) setState(next);
+    });
+    return () => controller.abort();
+  }, [url, attempt]);
 
-    setOnline(false);
-
-    fetch(requestUrl, {
-      method: "HEAD",
-      mode: "no-cors",
-      cache: "no-store",
-      signal: controller.signal,
-    })
-      .then(() => {
-        window.clearTimeout(timeout);
-        setOnline(true);
-      })
-      .catch(() => {
-        window.clearTimeout(timeout);
-        setOnline(false);
-      });
-
-    return () => {
-      window.clearTimeout(timeout);
-      controller.abort();
+  React.useEffect(() => {
+    const again = () => {
+      if (document.visibilityState === "visible") setAttempt((n) => n + 1);
     };
-  }, [url]);
+    document.addEventListener("visibilitychange", again);
+    let permission: PermissionStatus | null = null;
+    let gone = false;
+    void localNetworkPermission().then((status) => {
+      if (gone || !status) return;
+      permission = status;
+      permission.addEventListener("change", again);
+    });
+    return () => {
+      gone = true;
+      document.removeEventListener("visibilitychange", again);
+      permission?.removeEventListener("change", again);
+    };
+  }, []);
 
-  const dotColor = online ? "#22c55e" : "#ef4444";
-
+  const { color, label } = SERVICE_DOT[state];
   return (
     <span
       className={`${className} inline-block shrink-0 rounded-full`}
-      style={{ backgroundColor: dotColor }}
-      title={`Local service ${online ? "online" : "offline"}`}
-      aria-label={`Local service ${online ? "online" : "offline"}`}
+      style={{ backgroundColor: color }}
+      data-state={state}
+      title={label}
+      aria-label={label}
     />
   );
 }
+
+/** How a bookmark card shows its links: one-line rows, or app-style icon tiles. */
+export type BookmarkDisplay = "list" | "icons";
 
 interface BookmarkProps {
   title: string;
   content: Array<{ name: string; url: string }>;
   cardClass?: string;
+  display?: BookmarkDisplay;
   onTitleClick?: () => void;
   onQuickAdd?: () => void;
 }
@@ -159,33 +170,46 @@ interface BookmarkProps {
 // this size, so those get a lettered tile instead.
 const MIN_SHARP_FAVICON_PX = 32;
 
-function BookmarkFavicon({ name, url }: { name: string; url: string }) {
+/**
+ * A site's icon in one of two fixed sizes, whatever the card's size: a small
+ * chip for rows, or an app-style tile. Lettered when the site has no sharp
+ * icon; self-hosted services show their status dot.
+ */
+function BookmarkFavicon({ name, url, display }: { name: string; url: string; display: BookmarkDisplay }) {
   const [state, setState] = React.useState<"loading" | "ok" | "fallback">("loading");
   const src = faviconUrl(url);
+  const box = display === "icons" ? "bookmark-tile-icon" : "bookmark-favicon-chip";
+  const letter = (
+    <span className={`${box} bookmark-favicon-letter`} style={{ "--letter-hue": hueFor(getHostname(url) || name) } as React.CSSProperties}>
+      {faviconFallbackLabel(name, url)}
+    </span>
+  );
 
   if (isSelfHostedUrl(url)) {
+    if (display === "list") {
+      return (
+        <span className="bookmark-favicon-chip bookmark-favicon-status">
+          <LocalServiceStatus url={url} className="size-2 rounded-full" />
+        </span>
+      );
+    }
     return (
-      <span className="bookmark-favicon-chip bookmark-favicon-status">
-        <LocalServiceStatus url={url} className="size-2 rounded-full" />
+      <span className="bookmark-tile-badged">
+        {letter}
+        <LocalServiceStatus url={url} className="bookmark-tile-status" />
       </span>
     );
   }
 
-  if (!src || state === "fallback") {
-    return (
-      <span className="bookmark-favicon-chip bookmark-favicon-letter" style={{ "--letter-hue": hueFor(getHostname(url) || name) }}>
-        {faviconFallbackLabel(name, url)}
-      </span>
-    );
-  }
+  if (!src || state === "fallback") return letter;
 
   return (
-    <span className="bookmark-favicon-chip">
+    <span className={box}>
       <img
         src={src}
         srcSet={faviconSrcSet(url)}
         alt=""
-        className="fade-in-image size-full object-contain"
+        className="fade-in-image object-contain"
         data-loaded={state === "ok"}
         onLoad={(event) => setState(event.currentTarget.naturalWidth < MIN_SHARP_FAVICON_PX ? "fallback" : "ok")}
         onError={() => setState("fallback")}
@@ -201,7 +225,11 @@ function hueFor(text: string) {
   return hash;
 }
 
-const Bookmark = ({ title, content, cardClass, onTitleClick, onQuickAdd }: BookmarkProps) => {
+// A bookmark folder on the dashboard. Type, icons and rows are one fixed
+// size on every card: a bigger card shows more links (in more columns when
+// it's wider), never bigger ones. Every link is there, scrolling inside the
+// card; the edges fade when there's more above or below.
+const Bookmark = ({ title, content, cardClass, display = "list", onTitleClick, onQuickAdd }: BookmarkProps) => {
   const titleContent = (
     <span className="bookmark-title eyebrow inline-flex max-w-full items-center gap-1">
       <span className="truncate">{title}</span>
@@ -209,8 +237,6 @@ const Bookmark = ({ title, content, cardClass, onTitleClick, onQuickAdd }: Bookm
     </span>
   );
 
-  // Every bookmark, scrolling inside the card; the edges fade when there's
-  // more above or below.
   const listRef = React.useRef<HTMLDivElement>(null);
   const [edges, setEdges] = React.useState({ top: false, bottom: false });
   const measure = React.useCallback(() => {
@@ -226,11 +252,11 @@ const Bookmark = ({ title, content, cardClass, onTitleClick, onQuickAdd }: Bookm
     const observer = new ResizeObserver(measure);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [measure, content.length]);
+  }, [measure, content.length, display]);
 
   return (
     <div className={cardClass || "surface-tile col-span-1 h-36 w-36 overflow-hidden rounded-[1.125rem]"}>
-      <div className="bookmark-widget group/tile relative flex h-full flex-col">
+      <div className="bookmark-widget group/tile relative flex h-full flex-col" data-display={display}>
         {onQuickAdd ? (
           <button
             type="button"
@@ -263,17 +289,17 @@ const Bookmark = ({ title, content, cardClass, onTitleClick, onQuickAdd }: Bookm
           onScroll={measure}
         >
           <ul className="bookmark-items">
-            {content.map(({ name, url }, key) => (
-              <li key={key}>
-                <a href={url} className="bookmark-link" title={url}>
-                  <BookmarkFavicon name={name} url={url} />
-                  <span className="min-w-0">
-                    <span className="bookmark-name block truncate">{name}</span>
-                    <span className="bookmark-host block truncate">{getHostname(url)}</span>
-                  </span>
-                </a>
-              </li>
-            ))}
+            {content.map(({ name, url }, key) => {
+              const host = getHostname(url);
+              return (
+                <li key={key}>
+                  <a href={url} className={display === "icons" ? "bookmark-tile" : "bookmark-link"} title={host && host !== name ? `${name} · ${host}` : url}>
+                    <BookmarkFavicon name={name} url={url} display={display} />
+                    <span className="bookmark-name">{name}</span>
+                  </a>
+                </li>
+              );
+            })}
           </ul>
         </div>
       </div>
