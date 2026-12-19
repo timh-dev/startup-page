@@ -5,8 +5,8 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { sceneWallpaper } from "@/features/scenes/scenes";
 import { useSettingsStore } from "@/features/settings/stores";
 
-// The shell the Vault and Bookmarks pages share: the theme's painting behind, a
-// frosted sidebar (search, sections, folders or tags) and a content pane
+// The shell the Vault and Bookmarks pages share: the theme's painting behind
+// (none for the Glass theme), a frosted sidebar (search, sections, folders or tags) and a content pane
 // that scrolls on its own. On narrow screens the sidebar becomes a strip of
 // chips above the content.
 
@@ -20,11 +20,13 @@ interface CollectionShellProps {
 }
 
 export default function CollectionShell({ label, rail, children, scrollRef }: CollectionShellProps) {
-  // The painting comes from the theme.
+  // The painting comes from the theme. Glass has none: the window (or its
+  // soft backdrop) shows through here too.
   const scene = useSettingsStore((state) => state.settings.ui?.scene);
+  const wallpaper = sceneWallpaper(scene);
   return (
-    <div className="vault-preview-scene" style={{ backgroundImage: `url(${sceneWallpaper(scene)})` }}>
-      <div className="vault-preview-scrim" />
+    <div className="vault-preview-scene" style={wallpaper ? { backgroundImage: `url(${wallpaper})` } : undefined}>
+      {wallpaper && <div className="vault-preview-scrim" />}
       <div className="collection" aria-label={label}>
         <nav className="collection-rail" aria-label={`${label} sections`}>
           {rail}

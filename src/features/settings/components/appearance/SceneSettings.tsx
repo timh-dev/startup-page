@@ -7,6 +7,8 @@ import type { StartupSettings } from "@/features/settings/stores";
 import { SCENES, applyScene, getScene, type SceneApplyMode, type SceneId } from "@/features/scenes/scenes";
 import { BUILT_IN_PALETTES } from "@/lib/theme-palettes";
 import { useActiveDashboardId } from "@/features/dashboard/useDashboard";
+import { GLASS_SCENE } from "@/features/scenes/glass";
+import GlassGuide from "./GlassGuide";
 import type { SettingsSectionProps } from "./types";
 
 // Picking a theme: a large preview of each (its painting and colours), then
@@ -56,6 +58,7 @@ export default function SceneSettings({ settings, updateSettings }: SettingsSect
             const swatches = BUILT_IN_PALETTES.find((palette) => palette.value === scene.palette)?.swatches;
             const colours = swatches ? [swatches.light.background, swatches.light.primary, swatches.dark.background, swatches.dark.primary] : [];
             const isCurrent = current === scene.id;
+            const glass = scene.id === GLASS_SCENE;
             return (
               <div key={scene.id} role="listitem">
                 <button
@@ -64,9 +67,18 @@ export default function SceneSettings({ settings, updateSettings }: SettingsSect
                   data-picked={picked === scene.id || undefined}
                   aria-pressed={picked === scene.id}
                   onClick={() => setPicked(picked === scene.id ? null : scene.id)}
-                  style={{ backgroundImage: `url(${scene.wallpaper})` }}
+                  data-glass={glass || undefined}
+                  style={scene.wallpaper ? { backgroundImage: `url(${scene.wallpaper})` } : undefined}
                   title={scene.wallpaperCredit}
                 >
+                  {glass && (
+                    <span className="scene-tile-panes" aria-hidden="true">
+                      <span />
+                      <span />
+                      <span />
+                      <span />
+                    </span>
+                  )}
                   <span className="scene-tile-shade" aria-hidden="true" />
                   {isCurrent && (
                     <span className="scene-tile-current">
@@ -101,7 +113,11 @@ export default function SceneSettings({ settings, updateSettings }: SettingsSect
                 Use its layout too
               </button>
             </div>
-            <p className="scene-apply-note">Restyling changes colours, wallpaper, videos and photo topics. The layout replaces your home cards with the theme's.</p>
+            <p className="scene-apply-note">
+              {pickedScene.glass
+                ? "Restyling keeps your colours, videos and photos, and makes the cards frosted. The layout replaces your home cards with the theme's."
+                : "Restyling changes colours, wallpaper, videos and photo topics. The layout replaces your home cards with the theme's."}
+            </p>
           </div>
         )}
 
@@ -112,6 +128,10 @@ export default function SceneSettings({ settings, updateSettings }: SettingsSect
               Undo
             </button>
           </p>
+        )}
+
+        {(current === GLASS_SCENE || picked === GLASS_SCENE) && (
+          <GlassGuide settings={settings} updateSettings={updateSettings} applied={current === GLASS_SCENE} />
         )}
       </CardContent>
     </Card>

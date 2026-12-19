@@ -1128,6 +1128,30 @@
     letter-spacing: var(--tracking-normal);
   }
 
+  /* The Glass theme (features/scenes/glass.ts). "clear": the page paints
+     nothing behind the cards, so a browser that allows it (Zen with
+     Transparent Zen) shows the desktop through the window. */
+  :root[data-backdrop="clear"],
+  :root[data-backdrop] body {
+    background: transparent;
+  }
+
+  /* "soft": for browsers that always paint a solid page, a gentle wash of
+     colour over the palette's background for the frosted cards to sit on. */
+  :root[data-backdrop="soft"] {
+    --glass-wash: 42%;
+    background:
+      radial-gradient(60vmax 46vmax at 8% 8%, color-mix(in oklab, oklch(0.74 0.14 40) var(--glass-wash), transparent), transparent 70%),
+      radial-gradient(56vmax 46vmax at 96% 16%, color-mix(in oklab, oklch(0.7 0.12 245) var(--glass-wash), transparent), transparent 70%),
+      radial-gradient(72vmax 52vmax at 52% 110%, color-mix(in oklab, oklch(0.68 0.13 305) var(--glass-wash), transparent), transparent 72%),
+      var(--background);
+    background-attachment: fixed;
+  }
+
+  :root.dark[data-backdrop="soft"] {
+    --glass-wash: 30%;
+  }
+
   ::selection {
     background: color-mix(in oklab, var(--primary) 22%, white);
   }
@@ -2551,9 +2575,21 @@
    classes (see the VaultGlassView block below) so Bookmarks and Vault look
    identical there — only the pill-cloud layout below is bespoke to Bookmarks. */
 
+/* Bookmark cards: one fixed size for type, icons and rows on every card. A
+   bigger card shows more links, in more columns when it's wider, never
+   bigger ones, so a 1x1 and a 1x2 card read as the same thing. */
+.bookmark-widget {
+  --bm-gutter: 0.4rem;
+  --bm-row: 2rem;
+  --bm-chip: 1.25rem;
+  --bm-tile: 1.9rem;
+  --bm-column: 8rem;
+  --bm-tile-column: 3.5rem;
+}
+
 .bookmark-header {
   min-width: 0;
-  padding: clamp(0.6rem, 7cqh, 0.9rem) clamp(0.75rem, 8cqw, 1rem) clamp(0.25rem, 3cqh, 0.4rem);
+  padding: 0.75rem calc(var(--bm-gutter) + 0.45rem) 0.3rem;
 }
 
 .bookmark-title-button {
@@ -2606,7 +2642,7 @@
 }
 
 .bookmark-list {
-  padding: 0 clamp(0.3rem, 3cqw, 0.45rem) clamp(0.3rem, 3cqh, 0.45rem);
+  padding: 0 var(--bm-gutter) var(--bm-gutter);
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: none;
@@ -2618,8 +2654,8 @@
 
 /* More above or below: the list fades out at that edge. */
 .bookmark-list[data-fade-bottom] {
-  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 1.75rem), transparent);
-  mask-image: linear-gradient(to bottom, #000 calc(100% - 1.75rem), transparent);
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 1.5rem), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 1.5rem), transparent);
 }
 
 .bookmark-list[data-fade-top] {
@@ -2628,13 +2664,16 @@
 }
 
 .bookmark-list[data-fade-top][data-fade-bottom] {
-  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 1.25rem, #000 calc(100% - 1.75rem), transparent);
-  mask-image: linear-gradient(to bottom, transparent, #000 1.25rem, #000 calc(100% - 1.75rem), transparent);
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 1.25rem, #000 calc(100% - 1.5rem), transparent);
+  mask-image: linear-gradient(to bottom, transparent, #000 1.25rem, #000 calc(100% - 1.5rem), transparent);
 }
 
+/* Rows fill the card's width in as many columns as fit. */
 .bookmark-items {
   display: grid;
-  gap: 1px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--bm-column)), 1fr));
+  column-gap: 0.25rem;
+  row-gap: 1px;
 }
 
 .bookmark-more {
@@ -2657,41 +2696,56 @@ button.bookmark-more:hover {
 .bookmark-link {
   display: flex;
   align-items: center;
-  gap: clamp(0.4rem, 4cqw, 0.6rem);
-  padding: clamp(0.25rem, 2.6cqh, 0.4rem) clamp(0.4rem, 4cqw, 0.55rem);
-  border-radius: 0.6rem;
+  gap: 0.55rem;
+  min-width: 0;
+  height: var(--bm-row);
+  padding: 0 0.45rem;
+  border-radius: 0.55rem;
   color: var(--card-foreground);
   transition: background-color var(--duration-fast) var(--ease-out);
 }
 
-.bookmark-link:hover {
+.bookmark-link:hover,
+.bookmark-tile:hover {
   background-color: color-mix(in oklab, var(--foreground) 6%, transparent);
+}
+
+.bookmark-name {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.25;
+  letter-spacing: -0.005em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Favicons show as-is with rounded corners on light cards, so full-bleed
    icons (Medium's black square) read as a clean tile instead of a square
    floating inside a frame. Dark cards put them on a white chip, which dark
-   logos like GitHub's need to stay visible. */
+   logos like GitHub's need to stay visible. Same box in both. */
 .bookmark-favicon-chip {
   display: inline-flex;
   flex-shrink: 0;
   align-items: center;
   justify-content: center;
-  width: clamp(1.1rem, 10cqh, 1.3rem);
-  height: clamp(1.1rem, 10cqh, 1.3rem);
+  width: var(--bm-chip);
+  height: var(--bm-chip);
   border-radius: 0.35rem;
   overflow: hidden;
 }
 
 .bookmark-favicon-chip > img {
+  width: 100%;
+  height: 100%;
   border-radius: inherit;
 }
 
 .dark .bookmark-favicon-chip {
-  width: clamp(1.25rem, 11cqh, 1.5rem);
-  height: clamp(1.25rem, 11cqh, 1.5rem);
-  padding: 0.2rem;
-  border-radius: 0.45rem;
+  padding: 0.16rem;
+  border-radius: 0.4rem;
   background: color-mix(in oklab, white 88%, var(--card));
   box-shadow: 0 0 0 var(--hairline-width) var(--hairline), 0 1px 2px rgb(0 0 0 / 0.08);
 }
@@ -2706,13 +2760,94 @@ button.bookmark-more:hover {
   box-shadow: none;
 }
 
+/* Icons: app-style tiles, a white rounded square with the site's icon in
+   the middle, so every tile matches whatever the site's icon looks like. */
+.bookmark-widget[data-display="icons"] .bookmark-header {
+  padding-top: 0.6rem;
+  padding-bottom: 0.15rem;
+}
+
+.bookmark-widget[data-display="icons"] .bookmark-list {
+  padding-bottom: 0.25rem;
+}
+
+/* A short fade, so it doesn't swallow the labels of the last whole row. */
+.bookmark-widget[data-display="icons"] .bookmark-list[data-fade-bottom] {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 0.6rem), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 0.6rem), transparent);
+}
+
+.bookmark-widget[data-display="icons"] .bookmark-list[data-fade-top][data-fade-bottom] {
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 0.6rem, #000 calc(100% - 0.6rem), transparent);
+  mask-image: linear-gradient(to bottom, transparent, #000 0.6rem, #000 calc(100% - 0.6rem), transparent);
+}
+
+.bookmark-widget[data-display="icons"] .bookmark-items {
+  grid-template-columns: repeat(auto-fill, minmax(var(--bm-tile-column), 1fr));
+  row-gap: 0.1rem;
+}
+
+.bookmark-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.18rem;
+  min-width: 0;
+  padding: 0.15rem 0.1rem 0.1rem;
+  border-radius: 0.7rem;
+  color: var(--card-foreground);
+  transition: background-color var(--duration-fast) var(--ease-out);
+}
+
+.bookmark-tile .bookmark-name {
+  max-width: 100%;
+  font-size: 0.625rem;
+  line-height: 1.15;
+  text-align: center;
+}
+
+.bookmark-tile-icon {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: var(--bm-tile);
+  height: var(--bm-tile);
+  border-radius: 0.55rem;
+  background: white;
+  box-shadow: 0 0 0 var(--hairline-width) var(--hairline), 0 1px 2px rgb(0 0 0 / 0.08);
+}
+
+.bookmark-tile-icon > img {
+  width: 58%;
+  height: 58%;
+}
+
+.dark .bookmark-tile-icon {
+  background: color-mix(in oklab, white 92%, var(--card));
+}
+
+.bookmark-tile-badged {
+  position: relative;
+  display: inline-flex;
+}
+
+.bookmark-tile-status {
+  position: absolute;
+  right: -0.15rem;
+  bottom: -0.15rem;
+  width: 0.7rem;
+  height: 0.7rem;
+  border-radius: 9999px;
+  box-shadow: 0 0 0 2px var(--card);
+}
+
 .bookmark-favicon-letter,
 .dark .bookmark-favicon-letter {
   padding: 0;
   box-shadow: inset 0 0 0 var(--hairline-width) rgb(255 255 255 / 0.18);
   background: linear-gradient(160deg, oklch(0.72 0.09 var(--letter-hue, 220)), oklch(0.58 0.1 var(--letter-hue, 220)));
   color: white;
-  font-size: clamp(0.6rem, 6cqh, 0.75rem);
+  font-size: 0.6875rem;
   font-weight: 650;
   line-height: 1;
   text-transform: uppercase;
@@ -2722,33 +2857,8 @@ button.bookmark-more:hover {
   background: linear-gradient(160deg, oklch(0.62 0.09 var(--letter-hue, 220)), oklch(0.48 0.1 var(--letter-hue, 220)));
 }
 
-/* Lettered stand-in on the Bookmarks page (pills and folder view). */
-
-.bookmark-name {
-  font-size: clamp(0.72rem, 6.6cqh, 0.8125rem);
-  font-weight: 500;
-  line-height: 1.25;
-  letter-spacing: -0.005em;
-}
-
-.bookmark-host {
-  margin-top: 1px;
-  font-size: clamp(0.62rem, 5cqh, 0.6875rem);
-  line-height: 1.2;
-  color: var(--muted-foreground);
-}
-
-/* Domains are secondary; drop them before rows start scrolling out of view. */
-@container (max-height: 14rem) {
-  .bookmark-host {
-    display: none;
-  }
-}
-
-@container (max-height: 7.75rem) {
-  .bookmark-link {
-    padding-block: clamp(0.15rem, 1.7cqh, 0.25rem);
-  }
+.bookmark-tile-icon.bookmark-favicon-letter {
+  font-size: 0.95rem;
 }
 
 .weather-sky {

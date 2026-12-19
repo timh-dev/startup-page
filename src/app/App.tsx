@@ -10,6 +10,7 @@ import { hydrateSettingsFromIndexedDb } from "@/lib/settings";
 import { useSettingsStore } from "@/features/settings/stores";
 import { ClerkErrorBoundary, ClerkUnavailableProvider } from "@/features/auth/ClerkStatus";
 import { clerkAppearance } from "@/features/auth/clerkAppearance";
+import { watchWindowResizing } from "@/lib/window-resizing";
 
 import AppLayout from "@/components/layout/AppLayout";
 
@@ -35,7 +36,7 @@ const routes = (
     <Suspense fallback={null}>
       <Routes>
         <Route element={<AppLayout />}>
-          <Route path="/" />
+          <Route path="/" element={null} />
           <Route path="/bookmarks" element={<BookmarksPage />} />
           <Route path="/resources" element={<ResourceVaultPage />} />
         </Route>
@@ -74,6 +75,7 @@ async function render() {
 }
 
 void render();
+watchWindowResizing();
 
 // Sync from IndexedDB in the background (more reliable than localStorage for large settings).
 void hydrateSettingsFromIndexedDb().then(() => {

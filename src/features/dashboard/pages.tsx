@@ -49,6 +49,7 @@ import {
   type SeamPx,
 } from "@/features/dashboard/layout/joins";
 import { registerGalleryDrag } from "@/features/dashboard/layout/galleryDrag";
+import { fitDashboard } from "@/features/dashboard/layout/fit";
 import { edgeColors, type Side } from "@/features/dashboard/layout/edgeColor";
 
 /** Linked cards of these kinds become one: a single video or photo across the group. */
@@ -75,6 +76,19 @@ function useViewport() {
     return () => window.removeEventListener("resize", onResize);
   }, []);
   return size;
+}
+
+/** Whether the main pointer can hover (a mouse or trackpad, not a touch screen). */
+function useCanHover() {
+  const [canHover, setCanHover] = React.useState(() => window.matchMedia?.("(hover: hover)").matches ?? true);
+  React.useEffect(() => {
+    const query = window.matchMedia?.("(hover: hover)");
+    if (!query) return undefined;
+    const onChange = () => setCanHover(query.matches);
+    query.addEventListener("change", onChange);
+    return () => query.removeEventListener("change", onChange);
+  }, []);
+  return canHover;
 }
 
 /** The lead card's widget, drawn once across a merged group. */
@@ -108,8 +122,9 @@ const svgMask = (d: string, box: Rect) =>
  * The dashboard: cards placed freely on pages of rows, moved between with
  * the arrows by the page dots. In edit mode, drag a card (or a joined group) anywhere, drag a
  * corner to resize, click the node between two touching cards to join them
- * into one shape, ✕ to remove, click to open the inspector. On narrow
- * screens it falls back to one flowing column of fewer columns.
+ * into one shape, ✕ to remove, click to open the inspector. In a narrow
+ * window the cards reflow into fewer columns, still on pages; on a phone
+ * they fall back to one flowing column.
  */
 export default function Index() {
   const settings = useSettingsStore((state) => state.settings);
@@ -123,6 +138,7 @@ export default function Index() {
   const ui = settings.ui || {};
   const rem = useRootFontSize();
   const viewport = useViewport();
+  const canHover = useCanHover();
   const gap = Math.round(rem * (ui.gridDensity === "compact" ? 1 : 1.5));
   const maxTile = Math.round((ui.tileSize || 9) * rem);
   const minTile = Math.round(maxTile * 0.75);
@@ -138,33 +154,38 @@ export default function Index() {
   const pad = { top: 4.25 * rem, bottom: 1.5 * rem, side: 2 * rem };
   const availW = viewport.width - pad.side * 2 - panelOffset;
   const availH = viewport.height - pad.top - pad.bottom;
-  const fill = 0.81;
-  const widthFit = ((availW - (columns - 1) * gap) / columns) * fill;
-  const heightFit = ((availH - (pageRows - 1) * gap) / pageRows) * fill;
-  // With the panel open the grid may shrink further before giving up on
-  // pages, so opening an inspector never reflows the dashboard.
-  const flow = widthFit < (panel ? minTile * 0.55 : minTile);
-  let tile: number;
-  let layout: Layout;
-  let gridColumns = columns;
-  if (flow) {
-    gridColumns = Math.max(2, Math.min(columns, Math.floor((availW + gap) / (minTile + gap))));
-    tile = Math.min((availW - (gridColumns - 1) * gap) / gridColumns, maxTile);
+  const fit = fitDashboard({
+    availW,
+    availH,
+    fullW: viewport.width - pad.side * 2,
+    columns,
+    pageRows,
+    gap,
+    maxTile,
+    minTile,
+    panelOpen: !!panel,
+    canHover,
+  });
+  // Off the saved layout (see layout/fit.ts): cards can't be moved or
+  // resized here, since their positions aren't the saved ones.
+  const reflowed = fit.mode !== "pages";
+  const stacked = fit.mode === "stacked";
+  const gridColumns = fit.columns;
+  const tile = fit.tile;
+  const layout: Layout = React.useMemo(() => {
+    if (!reflowed) return base;
+    // Reading order: page by page, row by row.
     const ordered = [...widgets].sort((a, b) => {
       const pa = base.get(a.id)!;
       const pb = base.get(b.id)!;
       return pa.y - pb.y || pa.x - pb.x;
     });
-    layout = resolveLayout(
+    return resolveLayout(
       ordered.map(({ pos: _pos, ...rest }) => rest),
       gridColumns,
-      Infinity,
+      stacked ? Infinity : pageRows,
     );
-  } else {
-    tile = Math.min(widthFit, heightFit, maxTile);
-    layout = base;
-  }
-  tile = Math.floor(tile);
+  }, [reflowed, stacked, base, widgets, gridColumns, pageRows]);
   const cell = tile + gap;
   const span = (n: number) => n * tile + (n - 1) * gap;
   const pageH = viewport.height;
@@ -179,8 +200,8 @@ export default function Index() {
   const screenOf = React.useCallback((cardPage: number) => (cardPage === 0 ? 0 : cardPage + specials.length), [specials.length]);
   const cardPageAt = (screen: number) => (screen === 0 ? 0 : screen <= specials.length ? null : screen - specials.length);
   const rowTop = React.useCallback(
-    (row: number) => (flow ? row * cell : screenOf(pageOf(row, pageRows)) * pageH + pageTop + (row % pageRows) * cell),
-    [flow, cell, pageH, pageTop, screenOf, pageRows],
+    (row: number) => (stacked ? row * cell : screenOf(pageOf(row, pageRows)) * pageH + pageTop + (row % pageRows) * cell),
+    [stacked, cell, pageH, pageTop, screenOf, pageRows],
   );
 
   const [preview, setPreviewState] = React.useState<Layout | null>(null);
@@ -222,6 +243,9 @@ export default function Index() {
   const ghostRef = React.useRef<HTMLDivElement>(null);
   const gridRef = React.useRef<HTMLDivElement>(null);
   const scrollerRef = React.useRef<HTMLDivElement>(null);
+  // The screen the pager is on, or turning to. Every scroll the pager makes
+  // sets it straight away, before the scroll events arrive.
+  const screenRef = React.useRef(0);
   const dragRef = React.useRef<Drag | null>(null);
   const shown = preview ?? layout;
   // A dragged group stays anchored at its start (the pointer offset rides on
@@ -233,21 +257,21 @@ export default function Index() {
     return next;
   }, [shown, draggingIds, base]);
 
-  const pages = flow ? 1 : pageCount(shown, pageRows) + (editing ? 1 : 0);
-  const screens = flow ? 1 : pages + specials.length;
-  const shownRows = flow ? Math.max(1, rowCount(shown)) : pages * pageRows;
+  const pages = stacked ? 1 : pageCount(shown, pageRows) + (editing && !reflowed ? 1 : 0);
+  const screens = stacked ? 1 : pages + specials.length;
+  const shownRows = stacked ? Math.max(1, rowCount(shown)) : pages * pageRows;
 
   // ---- joined cards: groups, outlines, seams ----
   const metrics: Metrics = React.useMemo(() => ({ cell, gap, span: (n: number) => n * tile + (n - 1) * gap, rowTop }), [cell, gap, tile, rowTop]);
   // How far each joined card's edge fades into the gradient between them.
   const fade = Math.round(gap * 0.6);
   const joined = React.useMemo(() => {
-    const seams = flow ? [] : activeSeams(rendered, joins, pageRows);
+    const seams = reflowed ? [] : activeSeams(rendered, joins, pageRows);
     const groups = groupsOf(seams);
     const px = seams.map((seam) => seamPx(seam, metrics));
     const members = new Map<string, { mask?: string; merged?: boolean }>();
     const outlines: Array<{ key: string; d: string; seams: SeamPx[]; merged: boolean }> = [];
-    const merged: Array<{ key: string; ids: string[]; lead: WidgetInstance; box: Rect; mask: string; windows?: string }> = [];
+    const merged: Array<{ key: string; ids: string[]; lead: WidgetInstance; box: Rect; mask: string; clip: string; windows?: string }> = [];
     const radius = ui.cardStyle === "soft" ? 1.75 * rem : ui.cardStyle === "sharp" ? 0.625 * rem : 1.125 * rem;
     const done = new Set<string>();
     for (const [id, ids] of groups) {
@@ -268,8 +292,12 @@ export default function Index() {
         const x0 = Math.min(...rects.map((r) => r.x));
         const y0 = Math.min(...rects.map((r) => r.y));
         const box = { x: x0, y: y0, w: Math.max(...rects.map((r) => r.x + r.w)) - x0, h: Math.max(...rects.map((r) => r.y + r.h)) - y0 };
-        const local = windows ? roundedRects(rects.map((r) => ({ ...r, x: r.x - x0, y: r.y - y0 })), radius) : undefined;
-        merged.push({ key, ids, lead: groupWidgets[0], box, mask: svgMask(d, box), windows: local });
+        // The group's shape in its own box. Also a clip path, because a mask
+        // only hides: an L of three cards would otherwise still catch clicks
+        // across the fourth card in its corner.
+        const shift = (r: Rect) => ({ ...r, x: r.x - x0, y: r.y - y0 });
+        const local = windows ? roundedRects(rects.map(shift), radius) : groupOutline([...rects, ...groupSeams.map((s) => bridgeRect(s, gap))].map(shift), radius);
+        merged.push({ key, ids, lead: groupWidgets[0], box, mask: svgMask(d, box), clip: `path("${local}")`, windows: windows ? local : undefined });
         outlines.push({ key, d, seams: windows ? [] : groupSeams, merged: true });
         for (const m of ids) members.set(m, { merged: true });
         continue;
@@ -292,7 +320,7 @@ export default function Index() {
     const blended = px.filter((s) => !members.get(s.a)?.merged);
     const modes = new Map(px.map((s) => [s.key, s.mode]));
     return { seams: px, blended, members, outlines, merged, modes, radius };
-  }, [flow, rendered, joins, pageRows, widgets, metrics, gap, fade, rem, ui.cardStyle]);
+  }, [reflowed, rendered, joins, pageRows, widgets, metrics, gap, fade, rem, ui.cardStyle]);
 
   // Each joined card's colours along its joined edges (from its photo,
   // video, sky or background), sampled now and every few seconds as the
@@ -403,7 +431,7 @@ export default function Index() {
   /** The cell whose top-left is nearest a point (in grid px), for a card h rows tall. */
   const cellAt = (left: number, top: number, h: number) => {
     const x = Math.round(left / cell);
-    if (flow) return { x, y: Math.max(0, Math.round(top / cell)) };
+    if (stacked) return { x, y: Math.max(0, Math.round(top / cell)) };
     const screen = Math.max(0, Math.floor((top + span(h) / 2) / pageH));
     // Over the Vault or Bookmarks page: the nearer card page.
     const p = cardPageAt(screen) ?? (screen <= specials.length / 2 ? 0 : 1);
@@ -448,7 +476,7 @@ export default function Index() {
   // page (skipping Vault and Bookmarks).
   const autoScroll = (clientY: number) => {
     const scroller = scrollerRef.current;
-    if (flow || !scroller || performance.now() - lastAutoScroll.current < 700) return;
+    if (stacked || !scroller || performance.now() - lastAutoScroll.current < 700) return;
     const edge = 56;
     const dir = clientY > viewport.height - edge ? 1 : clientY < edge + 20 ? -1 : 0;
     if (!dir) return;
@@ -456,6 +484,7 @@ export default function Index() {
     while (target > 0 && target < screens && cardPageAt(target) === null) target += dir;
     if (target < 0 || target >= screens) return;
     lastAutoScroll.current = performance.now();
+    screenRef.current = target;
     scroller.scrollTo({ top: target * pageH, behavior: "smooth" });
   };
 
@@ -529,7 +558,7 @@ export default function Index() {
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [cell, columns, pageRows, gap, tile, flow, pageH, pageTop, rowTop, viewport.height],
+    [cell, columns, pageRows, gap, tile, stacked, pageH, pageTop, rowTop, viewport.height],
   );
 
   // A page turn mid-drag moves the grid under a still pointer.
@@ -577,7 +606,7 @@ export default function Index() {
 
   const startMove = (id: string, event: React.PointerEvent<HTMLElement>) => {
     if (!editing || event.button !== 0 || isControl(event)) return;
-    if (flow) {
+    if (reflowed) {
       openInspector(id);
       return;
     }
@@ -667,7 +696,7 @@ export default function Index() {
         return;
       }
       const id = useLayoutEditStore.getState().selectedId;
-      if (!id || flow) return;
+      if (!id || reflowed) return;
       if (event.key === "Delete" || event.key === "Backspace") {
         event.preventDefault();
         removeWidget(id);
@@ -683,7 +712,7 @@ export default function Index() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [base, joins, closePanel, columns, pageRows, commit, flow, removeWidget, select, setEditing, undo, widgets]);
+  }, [base, joins, closePanel, columns, pageRows, commit, reflowed, removeWidget, select, setEditing, undo, widgets]);
 
 
   // The URL follows the pager (#/resources on the Vault page, #/bookmarks on
@@ -701,16 +730,38 @@ export default function Index() {
     return SPECIAL_PATHS[specials[screen - 1]];
   };
 
+  const routedKind = (path: string) => (Object.keys(SPECIAL_PATHS) as SpecialPage[]).find((k) => SPECIAL_PATHS[k] === path && specials.includes(k));
+
+  // A resize changes the page height under the same scroll offset, which
+  // would leave the pager between two pages, so it's put back on its screen
+  // whenever the pages change size or number.
+  const wasStacked = React.useRef(stacked);
+  React.useLayoutEffect(() => {
+    if (wasStacked.current && !stacked) {
+      // Back from one column: start on the page the route names.
+      const kind = routedKind(pathRef.current);
+      screenRef.current = kind ? specialScreen(kind) : 0;
+    }
+    wasStacked.current = stacked;
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+    const top = Math.max(0, Math.min(screens - 1, screenRef.current)) * pageH;
+    if (Math.abs(scroller.scrollTop - top) > 1) scroller.scrollTop = top;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pageH, screens, stacked]);
+
+  const lastStacked = React.useRef(stacked);
   React.useEffect(() => {
-    const instant = firstSync.current;
+    // Switching between pages and one column jumps straight there too.
+    const instant = firstSync.current || lastStacked.current !== stacked;
     firstSync.current = false;
+    lastStacked.current = stacked;
     if (fromScroll.current) {
       fromScroll.current = false;
       return;
     }
-    const path = location.pathname;
-    const kind = (Object.keys(SPECIAL_PATHS) as SpecialPage[]).find((k) => SPECIAL_PATHS[k] === path && specials.includes(k));
-    if (flow) {
+    const kind = routedKind(location.pathname);
+    if (stacked) {
       document.getElementById(kind ? `page-${kind}` : "page-home")?.scrollIntoView({ behavior: instant ? "auto" : "smooth" });
       return;
     }
@@ -718,14 +769,47 @@ export default function Index() {
     if (!scroller) return;
     const current = Math.round(scroller.scrollTop / pageH);
     const target = kind ? specialScreen(kind) : cardPageAt(current) === null ? 0 : null;
-    if (target !== null && target !== current) scroller.scrollTo({ top: target * pageH, behavior: instant ? "auto" : "smooth" });
+    if (target !== null && target !== current) {
+      screenRef.current = target;
+      scroller.scrollTo({ top: target * pageH, behavior: instant ? "auto" : "smooth" });
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [location.pathname, location.key, flow]);
+  }, [location.pathname, location.key, stacked]);
+
+  // In one column the address follows the section in view, as it follows
+  // the pager: otherwise, scrolled back up from the Vault, the app still
+  // thinks it's there (and ends edit mode as soon as it starts).
+  React.useEffect(() => {
+    if (!stacked) return undefined;
+    let timer = 0;
+    const onScroll = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        if (useLayoutEditStore.getState().editing) return;
+        const middle = window.innerHeight / 2;
+        const inView = specials.find((kind) => {
+          const box = document.getElementById(`page-${kind}`)?.getBoundingClientRect();
+          return !!box && box.top <= middle && box.bottom > middle;
+        });
+        const path = inView ? SPECIAL_PATHS[inView] : "/";
+        if (path !== pathRef.current) {
+          fromScroll.current = true;
+          navigate(path, { replace: true });
+        }
+      }, 160);
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      window.clearTimeout(timer);
+    };
+  }, [stacked, specials, navigate]);
 
   // Pages change only from the arrows and dots beside them (and the page
   // shortcuts); scrolling inside the page doesn't turn it.
   const goToScreen = (screen: number) => {
     const target = Math.max(0, Math.min(screens - 1, screen));
+    screenRef.current = target;
     scrollerRef.current?.scrollTo({ top: target * pageH, behavior: "smooth" });
   };
   const goToScreenRef = React.useRef(goToScreen);
@@ -735,7 +819,7 @@ export default function Index() {
   // (the Vault and Bookmarks sit after the first card page). On narrow
   // screens the pages stack, so the keys scroll to each section instead.
   const pageActions: Action[] = React.useMemo(() => {
-    const targets: Array<{ name: string; go: () => void }> = flow
+    const targets: Array<{ name: string; go: () => void }> = stacked
       ? [
           { name: "Show Dashboard", go: () => navigate("/") },
           ...specials.map((kind) => ({ name: `Open ${SPECIAL_LABELS[kind]}`, go: () => navigate(SPECIAL_PATHS[kind]) })),
@@ -753,22 +837,43 @@ export default function Index() {
       perform: target.go,
     }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [flow, screens, specials, navigate]);
+  }, [stacked, screens, specials, navigate]);
   useRegisterActions(pageActions, [pageActions]);
 
   const onPagerScroll = (event: React.UIEvent<HTMLDivElement>) => {
-    const screen = Math.round(event.currentTarget.scrollTop / pageH);
+    // The window was resized and the pages haven't caught up: the offset is
+    // a clamp, not a page. The layout effect above puts the pager back.
+    if (Math.abs(event.currentTarget.clientHeight - pageH) > 1) return;
+    const scroller = event.currentTarget;
+    const screen = Math.round(scroller.scrollTop / pageH);
+    screenRef.current = screen;
     setPage(screen);
     window.clearTimeout(settleTimer.current);
     settleTimer.current = window.setTimeout(() => {
+      if (dragRef.current) return;
+      // Left between two pages by something other than the pager (the
+      // browser revealing a focused field or a find-in-page match): finish
+      // the turn onto the nearer one.
+      if (Math.abs(scroller.scrollTop - screen * pageH) > 1) scroller.scrollTo({ top: screen * pageH, behavior: "smooth" });
       // Editing keeps the dashboard route (leaving it would end edit mode).
-      if (useLayoutEditStore.getState().editing || dragRef.current) return;
+      if (useLayoutEditStore.getState().editing) return;
       const path = pathForScreen(screen);
       if (path !== pathRef.current) {
         fromScroll.current = true;
         navigate(path, { replace: true });
       }
     }, 160);
+  };
+
+  // Focus moving to another page (Tab, or a field focusing itself) makes the
+  // browser scroll just far enough to show it: turn to the page it's on.
+  // A frame later, so it follows the browser's own scroll.
+  const onPagerFocus = (event: React.FocusEvent<HTMLDivElement>) => {
+    const pagesEl = event.currentTarget.firstElementChild;
+    if (!pagesEl || dragRef.current) return;
+    const box = event.target.getBoundingClientRect();
+    const screen = Math.floor((box.top + box.height / 2 - pagesEl.getBoundingClientRect().top) / pageH);
+    requestAnimationFrame(() => goToScreenRef.current(screen));
   };
 
   // Leaving edit mode closes a card's inspector or the gallery.
@@ -788,7 +893,7 @@ export default function Index() {
 
   // Empty cells in edit mode: click one to add a card there.
   const emptyCells: Array<{ x: number; y: number }> = [];
-  if (editing && !flow) {
+  if (editing && !reflowed) {
     const taken = new Set<string>();
     for (const p of shown.values()) for (let x = p.x; x < p.x + p.w; x++) for (let y = p.y; y < p.y + p.h; y++) taken.add(`${x},${y}`);
     for (let y = 0; y < shownRows; y++) for (let x = 0; x < gridColumns; x++) if (!taken.has(`${x},${y}`)) emptyCells.push({ x, y });
@@ -796,14 +901,14 @@ export default function Index() {
   const dropTargets = (draggingIds.length ? draggingIds : ghost ? [ghost.instance.id] : []).map((id) => preview?.get(id)).filter(Boolean) as Placement[];
   // Nodes between touching cards, to join or split them.
   const nodes =
-    editing && !flow && !draggingIds.length && !ghost
+    editing && !reflowed && !draggingIds.length && !ghost
       ? adjacentSeams(shown, pageRows)
           .filter((seam) => joined.modes.has(joinKey(seam.a, seam.b)) || joinKey(seam.a, seam.b) === nodeMenu || seam.a === hoverId || seam.b === hoverId)
           .map((seam) => seamPx(seam, metrics))
       : [];
 
   const gridWidth = span(gridColumns);
-  const gridHeight = flow ? span(shownRows) : screens * pageH;
+  const gridHeight = stacked ? span(shownRows) : screens * pageH;
   const deselect = (event: React.PointerEvent) => {
     if (editing && event.target === event.currentTarget) {
       select(null);
@@ -919,7 +1024,7 @@ export default function Index() {
             editing={editing}
             selected={selectedId === instance.id}
             dragging={draggingIds.includes(instance.id)}
-            canResize={editing && !flow}
+            canResize={editing && !reflowed}
             radiusClass={radiusClass}
             cardClass={cardClassFor(instance.type)}
             onPointerDown={(event) => startMove(instance.id, event)}
@@ -946,6 +1051,7 @@ export default function Index() {
             height: group.box.h,
             maskImage: group.mask,
             WebkitMaskImage: group.mask,
+            clipPath: group.clip,
           }}
         >
           <MergedContent instance={group.lead} size={`${group.box.w}x${group.box.h}`} />
@@ -1032,7 +1138,7 @@ export default function Index() {
     </div>
   );
 
-  const editBar = editing && <EditBar flow={flow} onUndo={undo} />;
+  const editBar = editing && <EditBar flow={reflowed} onUndo={undo} />;
   const ghostCard = ghost && (
     <div ref={ghostRef} className={`grid-ghost surface-tile ${radiusClass}`} style={{ width: span(ghost.size.w), height: span(ghost.size.h) }} aria-hidden="true">
       {React.createElement(getWidgetType(ghost.instance.type).icon, { className: "size-5" })}
@@ -1044,7 +1150,7 @@ export default function Index() {
     <React.Suspense fallback={null}>{kind === "vault" ? <ResourceVaultPage /> : <BookmarksPage />}</React.Suspense>
   );
 
-  if (flow) {
+  if (stacked) {
     return (
       <>
         <div
@@ -1069,7 +1175,7 @@ export default function Index() {
   return (
     <>
       {editBar}
-      <div ref={scrollerRef} className="dashboard-scroller" onScroll={onPagerScroll} onPointerDown={deselect}>
+      <div ref={scrollerRef} className="dashboard-scroller" onScroll={onPagerScroll} onFocus={onPagerFocus} onPointerDown={deselect}>
         <div className="dashboard-pages" style={{ height: gridHeight }} onPointerDown={deselect}>
           <div style={{ position: "absolute", top: 0, left: Math.max(pad.side, (viewport.width - panelOffset - gridWidth) / 2), transition: "left var(--duration-base) var(--ease-out)" }}>
             {grid}
